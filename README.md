@@ -4,15 +4,19 @@ This image follows the useful parts of [gnzsnz/ib-gateway-docker](https://github
 
 ## Credentials
 
-Create three files under `secrets/`:
+Create five files under `secrets/`:
 
 ```sh
 mkdir -p secrets
 umask 077
 printf '%s' 'your-ibkr-username' > secrets/ib_username.txt
 printf '%s' 'your-ibkr-password' > secrets/ib_password.txt
+printf '%s' 'your-paper-username' > secrets/ib_paper_username.txt
+printf '%s' 'your-paper-password' > secrets/ib_paper_password.txt
 printf '%s' 'your-vnc-password' > secrets/vnc_password.txt
 ```
+
+The paper files can hold the paper trading username IBKR issued for the account, or the same live credentials (IBC then selects the paper account at login). Both gateways share the VNC password.
 
 Protect those files and never commit them. The VNC password file is mandatory; VNC will not start without it. x11vnc uses the VNC password file format, which supports at most eight password characters, so choose eight or fewer characters. The VNC listener is restricted to localhost on the host and within the container.
 
@@ -23,8 +27,10 @@ IBKR account credentials are supplied through Compose secret files and written o
 ```sh
 cp .env.example .env
 docker compose up --build -d
-docker compose logs -f ib-gateway
+docker compose logs -f ib-gateway-live ib-gateway-paper
 ```
+
+To run only one mode, name its service, e.g. `docker compose up -d ib-gateway-paper`.
 
 The GitHub Actions workflow in this repository builds and publishes
 `ghcr.io/nathan0000/ib-gateway-official:latest` on pushes to `develop` and on
@@ -33,7 +39,14 @@ link the GHCR package. GHCR packages may default to private; make the package
 public in GitHub Packages settings if it should be pullable without
 authentication.
 
-The default is paper trading. The application connects to `127.0.0.1:4002` for paper or `127.0.0.1:4001` for live. Choose `TRADING_MODE=live` only when intended. Open a VNC client to `127.0.0.1:5900` if you need to complete or inspect login/2FA. Settings persist in the `gateway-settings` Docker volume.
+Live and paper trading run simultaneously as two containers, because a single IB Gateway process can only be logged in to one trading mode:
+
+| Service | API | VNC | Settings volume |
+| --- | --- | --- | --- |
+| `ib-gateway-live` | `127.0.0.1:4001` | `127.0.0.1:5900` | `gateway-settings-live` |
+| `ib-gateway-paper` | `127.0.0.1:4002` | `127.0.0.1:5901` | `gateway-settings-paper` |
+
+Applications pick the mode by port. Set `LIVE_READ_ONLY_API=yes` or `PAPER_READ_ONLY_API=yes` in `.env` to block order submission on that gateway. Open a VNC client to the relevant port if you need to complete or inspect login/2FA; live logins typically require IBKR Mobile 2FA approval.
 
 ## Updating
 

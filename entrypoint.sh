@@ -77,11 +77,15 @@ socat TCP-LISTEN:5901,bind=0.0.0.0,reuseaddr,fork TCP:127.0.0.1:5900 &
 VNC_FORWARD_PID=$!
 
 # IB Gateway listens on loopback inside the container. Forward through socat
-# so Docker can publish the service to localhost on the host.
-socat TCP-LISTEN:4003,bind=0.0.0.0,reuseaddr,fork TCP:127.0.0.1:4001 &
-LIVE_FORWARD_PID=$!
-socat TCP-LISTEN:4004,bind=0.0.0.0,reuseaddr,fork TCP:127.0.0.1:4002 &
-PAPER_FORWARD_PID=$!
+# so Docker can publish the service to localhost on the host. Only the port
+# for this container's trading mode is forwarded.
+if [[ "$TRADING_MODE" == live ]]; then
+    socat TCP-LISTEN:4003,bind=0.0.0.0,reuseaddr,fork TCP:127.0.0.1:4001 &
+    LIVE_FORWARD_PID=$!
+else
+    socat TCP-LISTEN:4004,bind=0.0.0.0,reuseaddr,fork TCP:127.0.0.1:4002 &
+    PAPER_FORWARD_PID=$!
+fi
 
 exec /opt/ibc/scripts/ibcstart.sh "$IB_GATEWAY_VERSION" -g \
     "--tws-path=$TWS_PATH" \

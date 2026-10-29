@@ -1,32 +1,57 @@
+# One IB Gateway process can only be logged in to one trading mode, so live
+# and paper run as two containers from the same image with separate settings
+# volumes, credentials and host ports.
+x-ib-gateway: &ib-gateway
+  build:
+    context: .
+    args:
+      IB_GATEWAY_VERSION: ${IB_GATEWAY_VERSION:-10.50.1e}
+      IB_GATEWAY_CHANNEL: ${IB_GATEWAY_CHANNEL:-stable}
+      IBC_VERSION: ${IBC_VERSION:-3.24.2}
+  image: ghcr.io/nathan0000/ib-gateway-official:latest
+  restart: unless-stopped
+  init: true
+  shm_size: 1gb
+
 services:
-  ib-gateway:
-    build:
-      context: .
-      args:
-        IB_GATEWAY_VERSION: ${IB_GATEWAY_VERSION:-10.50.1e}
-        IB_GATEWAY_CHANNEL: ${IB_GATEWAY_CHANNEL:-stable}
-        IBC_VERSION: ${IBC_VERSION:-3.24.2}
-    image: ghcr.io/nathan0000/ib-gateway-official:latest
-    restart: unless-stopped
-    init: true
-    shm_size: 1gb
+  ib-gateway-live:
+    <<: *ib-gateway
     environment:
       TWS_USERID_FILE: /run/secrets/ib_username
       TWS_PASSWORD_FILE: /run/secrets/ib_password
       VNC_SERVER_PASSWORD_FILE: /run/secrets/vnc_password
-      TRADING_MODE: ${TRADING_MODE:-paper}
-      READ_ONLY_API: ${READ_ONLY_API:-no}
+      TRADING_MODE: live
+      READ_ONLY_API: ${LIVE_READ_ONLY_API:-no}
       TWOFA_TIMEOUT_ACTION: ${TWOFA_TIMEOUT_ACTION:-exit}
       TZ: ${TZ:-Australia/Sydney}
     ports:
       - "127.0.0.1:4001:4003" # live API
-      - "127.0.0.1:4002:4004" # paper API
-      - "127.0.0.1:5900:5901" # VNC, password protected
+      - "127.0.0.1:5900:5901" # live VNC, password protected
     volumes:
-      - gateway-settings:/data
+      - gateway-settings-live:/data
     secrets:
       - ib_username
       - ib_password
+      - vnc_password
+
+  ib-gateway-paper:
+    <<: *ib-gateway
+    environment:
+      TWS_USERID_FILE: /run/secrets/ib_paper_username
+      TWS_PASSWORD_FILE: /run/secrets/ib_paper_password
+      VNC_SERVER_PASSWORD_FILE: /run/secrets/vnc_password
+      TRADING_MODE: paper
+      READ_ONLY_API: ${PAPER_READ_ONLY_API:-no}
+      TWOFA_TIMEOUT_ACTION: ${TWOFA_TIMEOUT_ACTION:-exit}
+      TZ: ${TZ:-Australia/Sydney}
+    ports:
+      - "127.0.0.1:4002:4004" # paper API
+      - "127.0.0.1:5901:5901" # paper VNC, password protected
+    volumes:
+      - gateway-settings-paper:/data
+    secrets:
+      - ib_paper_username
+      - ib_paper_password
       - vnc_password
 
 secrets:
@@ -34,8 +59,13 @@ secrets:
     file: ./secrets/ib_username.txt
   ib_password:
     file: ./secrets/ib_password.txt
+  ib_paper_username:
+    file: ./secrets/ib_paper_username.txt
+  ib_paper_password:
+    file: ./secrets/ib_paper_password.txt
   vnc_password:
     file: ./secrets/vnc_password.txt
 
 volumes:
-  gateway-settings:
+  gateway-settings-live:
+  gateway-settings-paper:
