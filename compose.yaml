@@ -1,12 +1,14 @@
-# One IB Gateway process can only be logged in to one trading mode, so live
-# and paper run as two containers from the same image with separate settings
-# volumes, credentials and host ports.
+# Default: ONE container running both the live and the paper Gateway
+# (TRADING_MODE=both). IBKR shares the live user's market data with the paper
+# account only while both sessions are on the same device; as two containers
+# the later login takes the data and the other gets IB error 10197. The old
+# two-container layout is kept under the "split" profile.
 x-ib-gateway: &ib-gateway
   build:
     context: .
     args:
-      IB_GATEWAY_VERSION: ${IB_GATEWAY_VERSION:-10.50.1e}
-      IB_GATEWAY_CHANNEL: ${IB_GATEWAY_CHANNEL:-stable}
+      IB_GATEWAY_CHANNEL: ${IB_GATEWAY_CHANNEL:-latest}
+      IB_GATEWAY_VERSION: ${IB_GATEWAY_VERSION:-}
       IBC_VERSION: ${IBC_VERSION:-3.24.2}
   image: ghcr.io/nathan0000/ib-gateway-official:latest
   restart: unless-stopped
@@ -14,7 +16,38 @@ x-ib-gateway: &ib-gateway
   shm_size: 1gb
 
 services:
+  ib-gateway:
+    <<: *ib-gateway
+    environment:
+      TWS_USERID_FILE: /run/secrets/ib_username
+      TWS_PASSWORD_FILE: /run/secrets/ib_password
+      TWS_USERID_PAPER_FILE: /run/secrets/ib_paper_username
+      TWS_PASSWORD_PAPER_FILE: /run/secrets/ib_paper_password
+      VNC_SERVER_PASSWORD_FILE: /run/secrets/vnc_password
+      TRADING_MODE: both
+      LIVE_READ_ONLY_API: ${LIVE_READ_ONLY_API:-no}
+      PAPER_READ_ONLY_API: ${PAPER_READ_ONLY_API:-no}
+      TWOFA_TIMEOUT_ACTION: ${TWOFA_TIMEOUT_ACTION:-exit}
+      RELOGIN_DELAY: ${RELOGIN_DELAY:-60}
+      AUTO_RESTART_TIME: ${AUTO_RESTART_TIME:-}
+      COLD_RESTART_TIME: ${COLD_RESTART_TIME:-}
+      TZ: ${TZ:-Australia/Sydney}
+    ports:
+      - "127.0.0.1:4001:4003" # live API
+      - "127.0.0.1:4002:4004" # paper API
+      - "127.0.0.1:5900:5901" # VNC (both Gateway windows), password protected
+    volumes:
+      - gateway-settings-live:/data/live
+      - gateway-settings-paper:/data/paper
+    secrets:
+      - ib_username
+      - ib_password
+      - ib_paper_username
+      - ib_paper_password
+      - vnc_password
+
   ib-gateway-live:
+    profiles: [split]
     <<: *ib-gateway
     environment:
       TWS_USERID_FILE: /run/secrets/ib_username
@@ -35,6 +68,7 @@ services:
       - vnc_password
 
   ib-gateway-paper:
+    profiles: [split]
     <<: *ib-gateway
     environment:
       TWS_USERID_FILE: /run/secrets/ib_paper_username

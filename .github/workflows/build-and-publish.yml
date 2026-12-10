@@ -4,6 +4,9 @@ on:
   push:
     branches: [develop]
   workflow_dispatch:
+  schedule:
+    # Weekly rebuild to pick up new IB Gateway releases.
+    - cron: "0 6 * * 1"
 
 permissions:
   contents: read
@@ -31,4 +34,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          # IBKR serves only the current installer; never reuse a cached one.
+          no-cache: true
+          pull: true
           tags: ghcr.io/${{ github.repository_owner }}/ib-gateway-official:latest

@@ -27,10 +27,10 @@ IBKR account credentials are supplied through Compose secret files and written o
 ```sh
 cp .env.example .env
 docker compose up --build -d
-docker compose logs -f ib-gateway-live ib-gateway-paper
+docker compose logs -f ib-gateway
 ```
 
-To run only one mode, name its service, e.g. `docker compose up -d ib-gateway-paper`.
+The old two-container layout is still available: `docker compose --profile split up -d ib-gateway-live ib-gateway-paper`.
 
 The GitHub Actions workflow in this repository builds and publishes
 `ghcr.io/nathan0000/ib-gateway-official:latest` on pushes to `develop` and on
@@ -39,17 +39,63 @@ link the GHCR package. GHCR packages may default to private; make the package
 public in GitHub Packages settings if it should be pullable without
 authentication.
 
-Live and paper trading run simultaneously as two containers, because a single IB Gateway process can only be logged in to one trading mode:
+Live and paper run as two IB Gateway processes in ONE container
+(`TRADING_MODE=both`, the default service `ib-gateway`). One Gateway process
+can only be logged in to one trading mode, so there are two — but they must
+share a device: IBKR shares the live user's market data with its paper
+account only while both sessions run on the same device. Run as two
+containers, whichever logs in second takes the data and the other gets IB
+error 10197 "No market data during competing live session".
 
-| Service | API | VNC | Settings volume |
-| --- | --- | --- | --- |
-| `ib-gateway-live` | `127.0.0.1:4001` | `127.0.0.1:5900` | `gateway-settings-live` |
-| `ib-gateway-paper` | `127.0.0.1:4002` | `127.0.0.1:5901` | `gateway-settings-paper` |
+| Gateway | API | Settings |
+| --- | --- | --- |
+| live | `127.0.0.1:4001` | volume `gateway-settings-live` at `/data/live` |
+| paper | `127.0.0.1:4002` | volume `gateway-settings-paper` at `/data/paper` |
 
-Applications pick the mode by port. Set `LIVE_READ_ONLY_API=yes` or `PAPER_READ_ONLY_API=yes` in `.env` to block order submission on that gateway. Open a VNC client to the relevant port if you need to complete or inspect login/2FA; live logins typically require IBKR Mobile 2FA approval.
+VNC (`127.0.0.1:5900`) shows both Gateway windows on one display.
+
+Each Gateway is supervised on its own: if one ends — a live login whose 2FA
+was not approved, IBKR's weekly logoff, a crash — it logs in again after
+`RELOGIN_DELAY` seconds while the other keeps running. `AUTO_RESTART_TIME`
+(e.g. `11:00 AM`) makes the daily restart re-use the session, so the live
+login needs 2FA only after the weekly logoff (`COLD_RESTART_TIME`, Sunday,
+container time zone, after 01:00 US/Eastern).
+
+`TRADING_MODE=paper` or `live` still runs a single Gateway exactly as before
+(settings in `/data/settings`; the container exits when the Gateway ends).
+
+Applications pick the mode by port. Set `LIVE_READ_ONLY_API=yes` or `PAPER_READ_ONLY_API=yes` in `.env` to block order submission on that gateway. Open a VNC client if you need to complete or inspect login/2FA; live logins typically require IBKR Mobile 2FA approval.
+
+## What gets installed
+
+The build downloads IBKR's **standalone IB Gateway** installer
+(`ibgateway-<channel>-standalone-linux-<arch>.sh` from
+`download2.interactivebrokers.com`) — not Trader Workstation and not the
+Client Portal (web API) Gateway — and fails if the installed product is not
+IB Gateway. The installed build (e.g. `10.52.1c`) is read from the installer
+itself and logged at startup (`Starting IB Gateway <version> ...`).
+
+What VNC shows is expected to change: before login it is the "IBKR Gateway"
+window with *API Type: FIX CTCI / IB API* and *Live / Paper Trading*. Once IBC
+logs in, that window is replaced by the Gateway status window (API
+connections and log), and IBC may briefly open the *Configuration* dialog
+(titled "... Trader Workstation Configuration", which IB Gateway reuses). Those
+are all IB Gateway screens.
 
 ## Updating
 
-IBKR's download page provides current stable/latest builds rather than a historical installer archive. Update `IB_GATEWAY_CHANNEL` and `IB_GATEWAY_VERSION` in `.env` together with the actual release version listed by IBKR, then rebuild. `IBC_VERSION` is pinned separately so that the installer and IBC release are reproducible. The direct official download endpoint itself tracks the current release in the selected channel.
+IBKR only serves the current build of each channel and keeps no historical
+installers. `IB_GATEWAY_CHANNEL` selects `latest` (default, newest features) or
+`stable`. Rebuild without cache to pick up the newest build, because IBKR's
+`version.json` can lag the installer:
+
+```sh
+docker compose build --no-cache --pull
+docker compose up -d
+```
+
+Set `IB_GATEWAY_VERSION` (e.g. `10.52.1c`) to make the build fail if IBKR's
+current build differs. `IBC_VERSION` is pinned separately; check
+[IBC releases](https://github.com/IbcAlpha/IBC/releases) for updates.
 
 This image has not been run against an IBKR account as part of its addition. Login, 2FA, and API settings can require a first manual VNC session.

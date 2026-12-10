@@ -1,11 +1,13 @@
-# Build an IB Gateway image using the official IBKR installer and IBC for
-# unattended startup. Update IB_GATEWAY_VERSION and IBC_VERSION together when
-# adopting a new IBKR release.
+# Build an IB Gateway image from IBKR's official standalone IB Gateway
+# installer (not TWS, not the Client Portal Gateway) and IBC for unattended
+# startup. IBKR only serves the current build of each channel, so the installed
+# version is read from IBKR's version.json for the chosen channel. Set
+# IB_GATEWAY_VERSION to make the build fail if IBKR's current build differs.
 FROM ubuntu:24.04 AS install
 
 ARG DEBIAN_FRONTEND=noninteractive
-ARG IB_GATEWAY_VERSION=10.50.1e
-ARG IB_GATEWAY_CHANNEL=stable
+ARG IB_GATEWAY_CHANNEL=latest
+ARG IB_GATEWAY_VERSION=
 ARG IBC_VERSION=3.24.2
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -13,7 +15,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /tmp/install
+# ADD of a remote URL is re-checked on every build, so a new IBKR release
+# usually invalidates the cache for the install step below. version.json can lag
+# the installer, so build with --no-cache to be certain of the newest build.
+ADD https://download2.interactivebrokers.com/installers/ibgateway/${IB_GATEWAY_CHANNEL}-standalone/version.json version.json
 RUN set -eux; \
+    case "$IB_GATEWAY_CHANNEL" in stable|latest) ;; *) echo "IB_GATEWAY_CHANNEL must be stable or latest" >&2; exit 1 ;; esac; \
     case "$(dpkg --print-architecture)" in \
       amd64) IB_ARCH=x64 ;; \
       arm64) IB_ARCH=arm ;; \
@@ -22,7 +29,21 @@ RUN set -eux; \
     IB_URL="https://download2.interactivebrokers.com/installers/ibgateway/${IB_GATEWAY_CHANNEL}-standalone/ibgateway-${IB_GATEWAY_CHANNEL}-standalone-linux-${IB_ARCH}.sh"; \
     curl --fail --location --silent --show-error "$IB_URL" -o ibgateway-installer.sh; \
     chmod 755 ibgateway-installer.sh; \
-    ./ibgateway-installer.sh -q -dir "/opt/ibgateway/ibgateway/${IB_GATEWAY_VERSION}"; \
+    ./ibgateway-installer.sh -q -dir /tmp/install/ibgateway; \
+    test -x /tmp/install/ibgateway/ibgateway; \
+    # Read the real build from the installer's response file, e.g. \
+    # "# install4j response file for IB Gateway 10.52 (.1c) 20261102 ...". \
+    IB_VERSION="$(sed -n '1s/.*for IB Gateway \([0-9][0-9]*\.[0-9][0-9]*\) (\(\.[0-9a-z]*\)).*/\1\2/p' /tmp/install/ibgateway/.install4j/response.varfile)"; \
+    [ -n "$IB_VERSION" ] || { echo "Installer is not IB Gateway:" >&2; head -1 /tmp/install/ibgateway/.install4j/response.varfile >&2; exit 1; }; \
+    echo "Installed IB Gateway ${IB_VERSION} from the ${IB_GATEWAY_CHANNEL} channel (version.json: $(cat version.json))"; \
+    if [ -n "$IB_GATEWAY_VERSION" ] && [ "$IB_GATEWAY_VERSION" != "$IB_VERSION" ]; then \
+      echo "IBKR ${IB_GATEWAY_CHANNEL} channel is ${IB_VERSION}, not pinned ${IB_GATEWAY_VERSION}" >&2; exit 1; \
+    fi; \
+    mkdir -p /opt/ibgateway/ibgateway; \
+    mv /tmp/install/ibgateway "/opt/ibgateway/ibgateway/${IB_VERSION}"; \
+    sed -i "s#^sys.installationDir=.*#sys.installationDir=/opt/ibgateway/ibgateway/${IB_VERSION}#" \
+      "/opt/ibgateway/ibgateway/${IB_VERSION}/.install4j/response.varfile"; \
+    printf '%s\n' "$IB_VERSION" > /opt/ibgateway/VERSION; \
     IBC_URL="https://github.com/IbcAlpha/IBC/releases/download/${IBC_VERSION}/IBCLinux-${IBC_VERSION}.zip"; \
     curl --fail --location --silent --show-error "$IBC_URL" -o ibc.zip; \
     mkdir -p /opt/ibc; \
@@ -32,9 +53,7 @@ RUN set -eux; \
 FROM ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
-ARG IB_GATEWAY_VERSION=10.50.1e
-ENV IB_GATEWAY_VERSION=${IB_GATEWAY_VERSION} \
-    HOME=/home/ibgateway \
+ENV HOME=/home/ibgateway \
     DISPLAY=:1 \
     TWS_PATH=/opt/ibgateway \
     IBC_PATH=/opt/ibc
@@ -66,4 +85,7 @@ VOLUME ["/data"]
 EXPOSE 4003 4004 5901
 ENTRYPOINT ["/usr/local/bin/ibgateway-entrypoint"]
 
-LABEL org.opencontainers.image.source="https://github.com/nathan0000/ib-gateway-official"
+ARG IB_GATEWAY_CHANNEL=latest
+LABEL org.opencontainers.image.title="IB Gateway" \
+      com.interactivebrokers.ibgateway.channel="${IB_GATEWAY_CHANNEL}" \
+      org.opencontainers.image.source="https://github.com/nathan0000/ib-gateway-official"
